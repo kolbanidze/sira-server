@@ -1,0 +1,152 @@
+services:
+  sira_migrate:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile.migrate
+    container_name: sira_migrate
+    profiles: ["migrate"]
+
+    depends_on:
+      sira_db:
+        condition: service_healthy
+
+    volumes:
+      - ./services/api/alembic/versions:/app/alembic/versions
+
+    environment:
+      POSTGRES_HOST: sira_db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: sira
+      POSTGRES_DB: sira_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: sira_redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+      TRUSTED_HASH_API_KEY: ${TRUSTED_HASH_API_KEY}
+
+    networks:
+      - sira_internal
+
+  sira_db:
+    image: postgres:18-alpine
+    container_name: sira_db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: sira
+      POSTGRES_DB: sira_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdata
+
+    volumes:
+      - sira_pg_data:/var/lib/postgresql/data
+
+    networks:
+      - sira_internal
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sira -d sira_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=50M,noexec,nosuid
+      - /tmp:size=100M,noexec,nosuid
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+      - CHOWN
+      - FOWNER
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+
+  sira_redis:
+    image: redis:8-alpine
+    container_name: sira_redis
+    restart: unless-stopped
+
+    entrypoint: ["/bin/sh", "/usr/local/etc/redis/entrypoint.sh"]
+
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+    volumes:
+      - ./services/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./services/redis/entrypoint.sh:/usr/local/etc/redis/entrypoint.sh:ro
+
+    networks:
+      - sira_internal
+
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping 2>&1 | grep -qE 'NOAUTH|PONG'"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=10M,nosuid,nodev
+      - /data:size=50M,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  sira_api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: sira_api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+
+    depends_on:
+      sira_db:
+        condition: service_healthy
+      sira_redis:
+        condition: service_healthy
+    
+    volumes:
+      - ./secrets/sira_jwt_private.pem:/run/secrets/sira_jwt_private.pem:ro
+    
+    environment:
+      POSTGRES_HOST: sira_db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: sira
+      POSTGRES_DB: sira_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: sira_redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+      TRUSTED_HASH_API_KEY: ${TRUSTED_HASH_API_KEY}
+      JWT_PRIVATE_KEY_PATH: /run/secrets/sira_jwt_private.pem
+
+    networks:
+      - sira_external
+      - sira_internal
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=300M,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  sira_external:
+    driver: bridge
+  sira_internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  sira_pg_data:

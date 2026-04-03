@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+sqlalchemy
+asyncpg
+alembic
+redis
+tpm2-pytss
+cryptography
+PyJWT
+pefile
+mypy
+black
+asn1crypto
+python-multipart
